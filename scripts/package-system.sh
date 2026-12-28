@@ -212,35 +212,16 @@ remove_unused_vndk_apexes() {
 }
 
 remove_duplicate_apexes() {
-    local dir
+    # Kernel 3.18 uses flattened APEX directories, so .apex/.capex archives are unused duplicates (~278 MB).
+    local dir file
     for dir in "$(sys_path apex)" "$(sys_path system_ext/apex)"; do
         [[ -d "$dir" ]] || continue
-        local apex
         shopt -s nullglob
-        for apex in "$dir"/*.apex; do
-            local stem="${apex%.apex}"
-            if [[ -f "${stem}.capex" ]]; then
-                remove_path "${stem}.capex"
-            fi
+        for file in "$dir"/*.apex "$dir"/*.capex; do
+            remove_path "$file"
         done
         shopt -u nullglob
     done
-
-    local sys_apex sys_ext_apex
-    sys_apex="$(sys_path apex)"
-    sys_ext_apex="$(sys_path system_ext/apex)"
-    if [[ -d "$sys_apex" && -d "$sys_ext_apex" ]]; then
-        local file
-        shopt -s nullglob
-        for file in "$sys_apex"/*.apex "$sys_apex"/*.capex; do
-            local base
-            base="$(basename "$file")"
-            if [[ -e "$sys_ext_apex/$base" ]]; then
-                remove_path "$sys_ext_apex/$base"
-            fi
-        done
-        shopt -u nullglob
-    fi
 }
 
 remove_unwanted_apps() {
@@ -291,6 +272,10 @@ fix_usb_adb() {
         printf '\nsys.usb.ffs.aio_compat=1\n' >> "$prop"
         echo "appended sys.usb.ffs.aio_compat=1 to build.prop"
     fi
+    if ! grep -qx 'ro.adb.nonblocking_ffs=false' "$prop"; then
+        printf '\nro.adb.nonblocking_ffs=false\n' >> "$prop"
+        echo "appended ro.adb.nonblocking_ffs=false to build.prop"
+    fi
 }
 
 fix_fast_boot() {
@@ -313,7 +298,9 @@ find_cil() {
     for candidate in \
         "$(sys_path "etc/selinux/$name")" \
         "$(sys_path "system_ext/etc/selinux/$name")" \
-        "$(sys_path "product/etc/selinux/$name")"
+        "$(sys_path "product/etc/selinux/$name")" \
+        "$SYS_ROOT/system_ext/etc/selinux/$name" \
+        "$SYS_ROOT/product/etc/selinux/$name"
     do
         if [[ -f "$candidate" ]]; then
             printf '%s\n' "$candidate"
@@ -329,10 +316,13 @@ strip_colliding_genfscon() {
 
     local plat_cil system_ext_cil product_cil
     plat_cil="$(find_cil plat_sepolicy.cil)" || die "plat_sepolicy.cil not found"
-    system_ext_cil="$(find_cil system_ext_sepolicy.cil)" || die "system_ext_sepolicy.cil not found"
-    product_cil="$(find_cil product_sepolicy.cil)" || die "product_sepolicy.cil not found"
+    system_ext_cil="$(find_cil system_ext_sepolicy.cil || true)"
+    product_cil="$(find_cil product_sepolicy.cil || true)"
+    local cil_targets=("$plat_cil")
+    [[ -n "$system_ext_cil" ]] && cil_targets+=("$system_ext_cil")
+    [[ -n "$product_cil" ]] && cil_targets+=("$product_cil")
 
-    python3 - "$vendor_cil" "$plat_cil" "$system_ext_cil" "$product_cil" <<'PY'
+    python3 - "$vendor_cil" "${cil_targets[@]}" <<'PY'
 import pathlib
 import sys
 
@@ -376,8 +366,8 @@ def genfscon_key(form: str):
     parts = body.split(None, 2)
     if len(parts) < 2:
         return None
-    fs = parts[0]
-    path = parts[1]
+    fs = parts[0].strip('"')
+    path = parts[1].strip('"')
     return (fs, path)
 
 
@@ -441,8 +431,8 @@ compile_combined_cil() {
 
     local plat_cil system_ext_cil product_cil vendor_cil
     plat_cil="$(find_cil plat_sepolicy.cil)"
-    system_ext_cil="$(find_cil system_ext_sepolicy.cil)"
-    product_cil="$(find_cil product_sepolicy.cil)"
+    system_ext_cil="$(find_cil system_ext_sepolicy.cil || true)"
+    product_cil="$(find_cil product_sepolicy.cil || true)"
     vendor_cil="$VENDOR_ROOT/etc/selinux/vendor_sepolicy.cil"
 
     local cil_files=("$plat_cil")
@@ -497,45 +487,31 @@ src = Path(sys.argv[1])
 dest = Path(sys.argv[2])
 text = src.read_text(errors="replace")
 
-# Restrict replacements to param_id="0" and param_id="1" regions.
-pattern = re.compile(
-    r'(param_id="(?:0|1)"[^>]*speaker_pga="10"|speaker_pga="10"[^>]*param_id="(?:0|1)")'
+# Replace speaker_pga 10 -> 15 inside param_id="0" and param_id="1" blocks.
+count = 0
+def repl_unit(match: re.Match[str]) -> str:
+    global count
+    block = match.group(1)
+    b2, n = re.subn(r'(name="speaker_pga"\s+value=")10(")', r'\g<1>15\g<2>', block)
+    if n:
+        count += n
+        return b2
+    if 'speaker_pga="10"' in block:
+        count += 1
+        return block.replace('speaker_pga="10"', 'speaker_pga="15"', 1)
+    return block
+
+new_text = re.sub(
+    r'(<ParamUnit\b[^>]*\bparam_id="(?:0|1)"[^>]*>.*?</ParamUnit>)',
+    repl_unit,
+    text,
+    flags=re.DOTALL,
 )
-
-def repl(match: re.Match[str]) -> str:
-    return match.group(0).replace('speaker_pga="10"', 'speaker_pga="15"')
-
-new_text, count = pattern.subn(repl, text)
-
-if count == 0:
-    # Fallback: walk param_id blocks and replace the first speaker_pga="10"
-    # that belongs to param_id 0 or 1.
-    pieces = []
-    last = 0
-    replacements = 0
-    for match in re.finditer(r'param_id="([01])"', text):
-        start = match.start()
-        next_id = re.search(r'param_id="', text[match.end():])
-        end = match.end() + next_id.start() if next_id else len(text)
-        block = text[start:end]
-        if 'speaker_pga="10"' in block:
-            block = block.replace('speaker_pga="10"', 'speaker_pga="15"', 1)
-            replacements += 1
-        pieces.append(text[last:start])
-        pieces.append(block)
-        last = end
-    pieces.append(text[last:])
-    new_text = "".join(pieces)
-    count = replacements
 
 if count < 1:
     raise SystemExit(
-        'speaker_pga="10" was not replaced for param_id="0"/"1" '
-        f"in {src}"
+        f'speaker_pga 10 was not replaced for param_id="0"/"1" in {src}'
     )
-
-if 'speaker_pga="15"' not in new_text:
-    raise SystemExit("speaker PGA boost verification failed")
 
 dest.write_text(new_text)
 print(f"updated speaker_pga 10 -> 15 in {count} param_id 0/1 block(s)")
