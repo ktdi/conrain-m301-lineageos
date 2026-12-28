@@ -1,0 +1,2 @@
+on post-fs
+    mount none /system/etc/m301_PlaybackVolAna_AudioParam.xml /vendor/etc/audio_param/PlaybackVolAna_AudioParam.xml bind

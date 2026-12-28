@@ -1,0 +1,34 @@
+# Partition images and firmware dumps — never commit these
+*.img
+*.bin
+*.img.gz
+*.img.xz
+*.bin.gz
+*.bin.xz
+*.xz
+*.gz
+*.zip
+*.tar
+*.tar.*
+
+# Build / packaging output
+out/
+output/
+build/
+dist/
+stock-backup/
+*.sparse
+*.raw
+
+# Loop-mount and editor leftovers
+mnt/
+*.swp
+*~
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
