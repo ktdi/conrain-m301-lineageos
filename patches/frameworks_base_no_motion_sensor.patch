@@ -1,0 +1,13 @@
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index 858ce4d7df28..f015c941b356 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -251,7 +251,7 @@
+     <!-- Whether (if true) this is a kind of device that can be moved around (eg. phone/laptop),
+          or (if false) something for which movement is either not measurable or should not count
+          toward power states (eg. tv/soundbar). -->
+-    <bool name="config_autoPowerModeUseMotionSensor">true</bool>
++    <bool name="config_autoPowerModeUseMotionSensor">false</bool>
+ 
+     <!-- The threshold angle for any motion detection in auto-power save modes.
+          In hundreths of a degree. -->

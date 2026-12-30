@@ -294,3 +294,14 @@ Do not attach stock `vendor.bin` or a full-flash dump; those images come from th
 Scripts and documentation in this repository are released under the [MIT License](LICENSE).
 
 LineageOS, TrebleDroid, LineageOS-UL, AndyCGYan’s build scripts, and mtkclient are separate projects with their own licenses. Stock Conrain / MediaTek firmware is not redistributed here.
+
+## Battery fix (v1.2)
+
+The M301 is used offline, but the GSI kept the MediaTek modem searching for a network, which used about 72 mA in standby. v1.2 adds two source patches:
+
+- `patches/frameworks_opt_telephony_radio_off.patch` keeps the cellular radio powered off in `ServiceStateTracker`. Wi-Fi and Bluetooth are unaffected.
+- `patches/frameworks_base_no_motion_sensor.patch` sets `config_autoPowerModeUseMotionSensor` to `false`, so deep idle works without a significant-motion sensor (the M301 has only an accelerometer).
+
+Apply them in the `lineage-20-td` tree with `git -C frameworks/opt/telephony apply <repo>/patches/frameworks_opt_telephony_radio_off.patch` and `git -C frameworks/base apply <repo>/patches/frameworks_base_no_motion_sensor.patch`, then rebuild `systemimage` and run `scripts/package-system.sh` as usual.
+
+Measured on the device: overnight standby about 16 mA (98% to 89% over 11h45m) and screen-off headphone playback about 42 mA.

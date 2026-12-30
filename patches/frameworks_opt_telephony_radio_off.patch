@@ -1,0 +1,13 @@
+diff --git a/src/java/com/android/internal/telephony/ServiceStateTracker.java b/src/java/com/android/internal/telephony/ServiceStateTracker.java
+index efc79a44c2..54000e8d4f 100755
+--- a/src/java/com/android/internal/telephony/ServiceStateTracker.java
++++ b/src/java/com/android/internal/telephony/ServiceStateTracker.java
+@@ -3129,6 +3129,8 @@ public class ServiceStateTracker extends Handler {
+             mRadioPowerLog.log(tmpLog);
+         }
+ 
++        // M301: keep the cellular radio off
++        mDesiredPowerState = false;
+         if (mDesiredPowerState && mDeviceShuttingDown) {
+             log("setPowerStateToDesired powering on of radio failed because the device is " +
+                     "powering off");
